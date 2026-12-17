@@ -1,0 +1,260 @@
+name: Build Mermaid Editor for IIS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and validate static editor
+    runs-on: ubuntu-latest
+
+    env:
+      MERMAID_BASE_PATH: /mermaid
+      MERMAID_RENDERER_URL: ""
+      MERMAID_KROKI_RENDERER_URL: ""
+      MERMAID_ANALYTICS_URL: ""
+      MERMAID_DOMAIN: ""
+      MERMAID_IS_ENABLED_MERMAID_CHART_LINKS: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build production application
+        run: pnpm build
+
+      - name: Locate static build
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -f "build/index.html" ]; then
+            BUILD_DIR="build"
+          elif [ -f "docs/index.html" ]; then
+            BUILD_DIR="docs"
+          else
+            echo "::error::No static index.html found."
+            exit 1
+          fi
+
+          echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
+
+          echo "Static build found: $BUILD_DIR"
+
+      - name: Validate static output
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -s "$BUILD_DIR/index.html"
+
+          echo "Checking generated asset paths..."
+
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          root = Path(os.environ["BUILD_DIR"])
+          errors = []
+
+          for file in root.rglob("*"):
+              if not file.is_file():
+                  continue
+
+              if file.suffix.lower() not in {".html", ".css"}:
+                  continue
+
+              text = file.read_text(
+                  encoding="utf-8",
+                  errors="replace"
+              )
+
+              # Check externally loaded HTML resources.
+              if file.suffix.lower() == ".html":
+                  pattern = (
+                      r'<(?:script|link|img|iframe|source)\b'
+                      r'[^>]*?\b(?:src|href)\s*=\s*'
+                      r'["\']([^"\']+)'
+                  )
+
+                  for match in re.finditer(
+                      pattern,
+                      text,
+                      re.IGNORECASE
+                  ):
+                      url = match.group(1).strip()
+
+                      if url.startswith(("http://", "https://", "//")):
+                          errors.append(
+                              f"{file}: external resource {url}"
+                          )
+
+              # Check externally hosted CSS resources.
+              if file.suffix.lower() == ".css":
+                  for match in re.finditer(
+                      r'url\(\s*["\']?([^)"\']+)',
+                      text,
+                      re.IGNORECASE
+                  ):
+                      url = match.group(1).strip()
+
+                      if url.startswith(("http://", "https://", "//")):
+                          errors.append(
+                              f"{file}: external CSS resource {url}"
+                          )
+
+                  for match in re.finditer(
+                      r'@import\s+(?:url\()?["\']?'
+                      r'(https?://[^"\'\s)]+)',
+                      text,
+                      re.IGNORECASE
+                  ):
+                      errors.append(
+                          f"{file}: external CSS import {match.group(1)}"
+                      )
+
+          if errors:
+              print("External resources detected:")
+              for error in errors:
+                  print(error)
+              raise SystemExit(1)
+
+          print("PASS: No external HTML/CSS resources detected.")
+          PY
+
+      - name: Check external integrations
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Scanning compiled application..."
+
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          root = Path(os.environ["BUILD_DIR"])
+
+          blocked = [
+              r"mermaid\.ink",
+              r"kroki\.io",
+              r"mermaidchart\.com",
+              r"mermaid\.chart",
+              r"plausible\.io",
+              r"google-analytics\.com",
+              r"googletagmanager\.com",
+              r"segment\.io",
+              r"api\.segment\.io",
+              r"mixpanel\.com",
+              r"hotjar\.com",
+          ]
+
+          findings = []
+
+          for file in root.rglob("*"):
+              if not file.is_file():
+                  continue
+
+              if file.suffix.lower() not in {
+                  ".js", ".mjs", ".html", ".css"
+              }:
+                  continue
+
+              content = file.read_text(
+                  encoding="utf-8",
+                  errors="replace"
+              )
+
+              for pattern in blocked:
+                  if re.search(pattern, content, re.IGNORECASE):
+                      findings.append(
+                          f"{file}: {pattern}"
+                      )
+
+          if findings:
+              print("FAIL: External integration references found.")
+
+              for finding in findings:
+                  print(finding)
+
+              raise SystemExit(1)
+
+          print("PASS: No known external integrations detected.")
+          PY
+
+      - name: Verify IIS base path
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Checking /mermaid/ asset references..."
+
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          root = Path(os.environ["BUILD_DIR"])
+          html = (root / "index.html").read_text(
+              encoding="utf-8"
+          )
+
+          assets = re.findall(
+              r'(?:src|href)=["\'](/[^"\']+)["\']',
+              html
+          )
+
+          invalid = [
+              asset for asset in assets
+              if not asset.startswith("/mermaid/")
+              and asset != "/mermaid"
+          ]
+
+          if invalid:
+              print("Invalid root-relative asset paths:")
+              for asset in invalid:
+                  print(asset)
+              raise SystemExit(1)
+
+          print("PASS: Root-relative assets use /mermaid/.")
+          PY
+
+      - name: Package IIS deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$RUNNER_TEMP/mermaid-package"
+
+          cp -a "$BUILD_DIR/." "$RUNNER_TEMP/mermaid-package/"
+
+          cd "$RUNNER_TEMP/mermaid-package"
+
+          zip -q -r "$GITHUB_WORKSPACE/mermaid-iis.zip" .
+
+      - name: Upload deployment artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mermaid-iis
+          path: mermaid-iis.zip
+          if-no-files-found: error
+          retention-days: 30
