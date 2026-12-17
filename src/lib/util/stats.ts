@@ -1,48 +1,37 @@
-import { browser } from '$app/env';
-import { C } from '#lib/constants.js';
-import type PlausibleInstance from 'plausible-tracker';
-import { env } from './env';
+/**
+ * Statistics utilities.
+ *
+ * Analytics and telemetry are intentionally disabled.
+ * No external tracking services are initialized.
+ */
 
-export let plausible: ReturnType<typeof PlausibleInstance> | undefined;
+export let plausible: undefined = undefined;
 
+/**
+ * Analytics initialization is disabled.
+ */
 export const initAnalytics = async (): Promise<void> => {
-  if (!env.analyticsUrl || !browser || plausible) {
-    return;
-  }
-
-  try {
-    const { default: Plausible } = await import('plausible-tracker');
-    plausible = Plausible({
-      // All tracked stats are public and available at https://p.mermaid.live/mermaid.live
-      apiHost: env.analyticsUrl,
-      domain: env.domain,
-      hashMode: false
-    });
-  } catch (error) {
-    console.log(error);
-    console.info('Analytics blocked ;)');
-  }
+  return;
 };
 
 /**
- * Build the current page URL for analytics tracking.
- * Includes origin, pathname, and search (for UTM params),
- * but never the hash (which contains diagram data).
+ * Retained for compatibility with existing imports.
  */
 export const getAnalyticsSafeUrl = (): string => {
   const { origin, pathname, search } = window.location;
-  // Filter raw segments (not URLSearchParams) to keep the other params' encoding intact.
-  const params = search
-    .slice(1)
-    .split('&')
-    .filter((param) => param && param.split('=')[0] !== C.livePreviewParam);
-  return origin + pathname + (params.length > 0 ? `?${params.join('&')}` : '');
+  return origin + pathname + search;
 };
 
+/**
+ * Count lines in Mermaid source.
+ */
 export const countLines = (code: string): number => {
   return (code.match(/\n/g)?.length ?? 0) + 1;
 };
 
+/**
+ * Statistics collection is disabled.
+ */
 export const saveStatistics = ({
   code,
   renderTime,
@@ -54,93 +43,49 @@ export const saveStatistics = ({
   isRough: boolean;
   diagramType?: string;
 }): void => {
-  if (!diagramType) {
-    return;
-  }
-  const length = countLines(code);
-  const lengthBucket = getBucket(length);
-  const renderTimeMsBucket = getBucket(renderTime);
-  logEvent('render', { diagramType, isRough, lengthBucket, renderTimeMsBucket });
+  // Intentionally disabled.
 };
 
-const getBucket = (length: number): string => {
-  const buckets = [
-    [10, '0-10'],
-    [25, '10-25'],
-    [50, '25-50'],
-    [100, '50-100'],
-    [200, '100-200'],
-    [500, '200-500'],
-    [700, '500-700'],
-    [1000, '700-1000'],
-    [1500, '1000-1500'],
-    [2500, '1500-2500'],
-    [4500, '2500-4500'],
-    [7000, '4500-7000'],
-    [10_000, '7000-10000']
-  ] as const;
-
-  for (const [threshold, label] of buckets) {
-    if (length < threshold) {
-      return label;
-    }
-  }
-
-  return '10000+';
-};
-
-const minutesToMilliSeconds = (minutes: number): number => {
-  return minutes * 60_000;
-};
-
-const noDelay = 0;
-const defaultDelay = minutesToMilliSeconds(1);
+/**
+ * Preserve analytics event names for compatibility.
+ */
 const delaysPerEvent = {
-  bannerClick: noDelay,
-  bannerClose: noDelay,
-  chooseEditor: noDelay,
-  contextMenu: defaultDelay,
-  copyClipboard: defaultDelay,
-  copyMarkdown: defaultDelay,
-  download: defaultDelay,
-  history: defaultDelay,
-  loadFile: defaultDelay,
-  loadGist: defaultDelay,
-  loadSampleDiagram: defaultDelay,
-  mermaidChartClick: noDelay,
-  migration: defaultDelay,
-  mobileViewToggle: defaultDelay,
-  pwaInstalled: defaultDelay,
-  render: minutesToMilliSeconds(5),
-  renderDiagram: defaultDelay,
-  themeChange: defaultDelay,
-  version: defaultDelay
+  bannerClick: 0,
+  bannerClose: 0,
+  chooseEditor: 0,
+  contextMenu: 0,
+  copyClipboard: 0,
+  copyMarkdown: 0,
+  download: 0,
+  history: 0,
+  loadFile: 0,
+  loadGist: 0,
+  loadSampleDiagram: 0,
+  mermaidChartClick: 0,
+  migration: 0,
+  mobileViewToggle: 0,
+  pwaInstalled: 0,
+  render: 0,
+  renderDiagram: 0,
+  themeChange: 0,
+  version: 0
 } as const;
+
 export type AnalyticsEvent = keyof typeof delaysPerEvent;
-const timeouts: Map<string, number> = new Map<string, number>();
-// manual debounce to reduce the number of events sent to analytics
+
+/**
+ * Event tracking is disabled.
+ */
 export const logEvent = (
   name: AnalyticsEvent,
   data?: Record<string, string | number | boolean>
 ): void => {
-  if (browser && window.location.hostname === 'localhost') {
-    console.log('[plausible]', name, data);
-  }
-  if (!plausible) {
-    return;
-  }
-  const key = data ? JSON.stringify({ data, name }) : name;
-  if (timeouts.has(key)) {
-    clearTimeout(timeouts.get(key));
-  } else {
-    plausible.trackEvent(name, { props: data }, { url: getAnalyticsSafeUrl() });
-  }
-  timeouts.set(
-    key,
-    window.setTimeout(() => timeouts.delete(key), delaysPerEvent[name])
-  );
+  // Intentionally disabled.
 };
 
+/**
+ * Mermaid Chart tracking is disabled.
+ */
 export const logMermaidChartClick = (source: string): void => {
-  logEvent('mermaidChartClick', { source });
+  // Intentionally disabled.
 };
