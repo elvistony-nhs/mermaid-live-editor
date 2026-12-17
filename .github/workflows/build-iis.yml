@@ -139,7 +139,33 @@ jobs:
 
           print("PASS: No external HTML/CSS resources detected.")
           PY
+      - name: Inspect Plausible references
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
 
+          root = Path(os.environ["BUILD_DIR"])
+
+          for file in root.rglob("*.js"):
+              content = file.read_text(
+                  encoding="utf-8",
+                  errors="replace"
+              )
+
+              for match in re.finditer(
+                  r"plausible\.io",
+                  content,
+                  re.IGNORECASE
+              ):
+                  start = max(0, match.start() - 250)
+                  end = min(len(content), match.end() + 250)
+
+                  print(f"\nFILE: {file}")
+                  print(content[start:end])
+          PY
       - name: Check external integrations
         shell: bash
         run: |
